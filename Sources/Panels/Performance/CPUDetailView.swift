@@ -30,8 +30,6 @@ final class PerCoreCellView: NSView, ThemeAware {
         chart.yMin = 0
         chart.yMax = 100
         chart.gridDivisions = 4
-        // 逐核图按当前点数铺满宽度，启动即有 TMOG 式的满幅曲线
-        chart.sampleCapacity = 0
         chart.translatesAutoresizingMaskIntoConstraints = false
         addSubview(chart)
 

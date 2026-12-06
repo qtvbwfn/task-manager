@@ -4,9 +4,11 @@ import Foundation
 /// libproc 封装：一次遍历拿全量进程快照，CPU% 用 rusage 差分。
 final class ProcessSampler {
     private var previous: [pid_t: UInt64] = [:]
-    private var detailPrevious: (pid: pid_t, read: UInt64, write: UInt64, time: UInt64)?
+    /// 磁盘速率差分按 PID 记录：详情面板和“检查”窗口可能同时采样不同进程
+    private var detailPrevious: [pid_t: (read: UInt64, write: UInt64, time: UInt64)] = [:]
     private var pathCache: [pid_t: (startTime: UInt64, path: String)] = [:]
     private var userNames: [uid_t: String] = [:]
+    private var architectureCache: [String: String] = [:]
     private var lastSampleTime: UInt64 = 0
 
     func sample() -> [ProcessInfo] {
@@ -121,8 +123,9 @@ final class ProcessSampler {
         return result
     }
 
-    /// 详情按需采样：只对当前选中的 PID 调 rusage（Footprint + 磁盘 IO 差分）。
-    func detail(pid: pid_t) -> ProcessDetail? {
+    /// 详情按需采样：只对当前选中的 PID 调 rusage（Footprint / 峰值 / 磁盘 IO 差分）。
+    /// 只在 UI 线程调用；path 由快照传入，避免与采样队列共享 pathCache。
+    func detail(pid: pid_t, path: String) -> ProcessDetail? {
         var usage = rusage_info_v4()
         let ok = withUnsafeMutablePointer(to: &usage) { pointer in
             proc_pid_rusage(pid, RUSAGE_INFO_V4, UnsafeMutableRawPointer(pointer).assumingMemoryBound(to: UnsafeMutableRawPointer?.self))
@@ -134,21 +137,93 @@ final class ProcessSampler {
         let write = usage.ri_diskio_byteswritten
         var readRate: Double = 0
         var writeRate: Double = 0
-        if let previous = detailPrevious, previous.pid == pid, now > previous.time {
+        if let previous = detailPrevious[pid], now > previous.time {
             let elapsed = Double(now - previous.time) / 1_000_000_000.0
             if read >= previous.read { readRate = Double(read - previous.read) / elapsed }
             if write >= previous.write { writeRate = Double(write - previous.write) / elapsed }
         }
-        detailPrevious = (pid, read, write, now)
+        detailPrevious[pid] = (read, write, now)
+        if detailPrevious.count > 64, let current = detailPrevious[pid] {
+            detailPrevious = [pid: current]
+        }
 
         return ProcessDetail(
             footprint: usage.ri_phys_footprint,
             resident: usage.ri_resident_size,
+            peakFootprint: usage.ri_lifetime_max_phys_footprint,
+            architecture: architecture(pid: pid, path: path),
             diskBytesRead: read,
             diskBytesWritten: write,
             diskReadPerSecond: readRate,
             diskWritePerSecond: writeRate
         )
+    }
+
+    // MARK: - 体系结构
+
+    /// 按 Mach-O 头识别架构（按路径缓存），Rosetta 运行时附加标注。
+    private func architecture(pid: pid_t, path: String) -> String {
+        guard !path.isEmpty else { return "不可用" }
+        let base: String
+        if let cached = architectureCache[path] {
+            base = cached
+        } else {
+            base = Self.machoArchitecture(path: path)
+            if architectureCache.count > 128 { architectureCache.removeAll() }
+            architectureCache[path] = base
+        }
+        if base == "x64", Self.isTranslated(pid: pid) { return "x64（Rosetta）" }
+        return base
+    }
+
+    private static func machoArchitecture(path: String) -> String {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return "不可用" }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 8), header.count == 8 else { return "不可用" }
+        if header[0] == 0x23, header[1] == 0x21 { return "脚本" } // "#!"
+
+        // 文件按小端存储时，0xfeedfacf / 0xfeedface 为单架构 Mach-O
+        let magic = header.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
+        if magic == 0xfeedfacf || magic == 0xfeedface {
+            let cpu = header.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) }
+            return cpuName(cpu)
+        }
+        // 通用二进制：文件中的 FAT magic 为大端 0xcafebabe，架构表紧随其后
+        if UInt32(bigEndian: magic) == 0xcafebabe {
+            let count = Int(UInt32(bigEndian: header.withUnsafeBytes {
+                $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self)
+            }))
+            guard count > 0, count < 64,
+                  let table = try? handle.read(upToCount: count * 20),
+                  table.count == count * 20 else { return "通用" }
+            let names = Set((0..<count).map { index in
+                let cpu = table.withUnsafeBytes {
+                    UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: index * 20, as: UInt32.self))
+                }
+                return cpuName(cpu)
+            })
+            return names.count == 1 ? names.first! : "通用"
+        }
+        return "未知"
+    }
+
+    private static func cpuName(_ cpu: UInt32) -> String {
+        switch cpu {
+        case 0x0100_0007: return "x64"
+        case 0x0100_000C: return "arm64"
+        case 7: return "x86"
+        case 12: return "arm"
+        case 0x0100_0012: return "ppc64"
+        default: return "未知"
+        }
+    }
+
+    private static func isTranslated(pid: pid_t) -> Bool {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        var processInfo = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        guard sysctl(&mib, 4, &processInfo, &size, nil, 0) == 0 else { return false }
+        return processInfo.kp_proc.p_flag & P_TRANSLATED != 0
     }
 
     static func appBundlePath(from path: String) -> String? {

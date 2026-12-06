@@ -1,12 +1,11 @@
 import AppKit
 
-// MARK: - 磁盘详情（对标 TMOG：型号大标题 + 活跃时间分段仪表 + 双图 + 指标网格；多盘时顶部可切换）
+// MARK: - 磁盘详情（对标 TMOG：型号大标题 + 双图 + 指标卡片网格；多盘时顶部可切换）
 
 final class DiskDetailView: NSView, ThemeAware {
     private let picker = NSSegmentedControl()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
-    private let gauge = SegmentedBarView()
     private let valueLabel = NSTextField(labelWithString: "")
     private let activeChartTitle = NSTextField(labelWithString: "% 活跃时间")
     private let activeChart = ChartView()
@@ -14,7 +13,7 @@ final class DiskDetailView: NSView, ThemeAware {
     private let rateChartTitle = NSTextField(labelWithString: "磁盘传输速率")
     private let rateChart = ChartView()
     private let rateCaption = NSTextField(labelWithString: "滚动历史")
-    private let metrics = MetricGridView()
+    private let metrics = MetricCardGridView(kind: .disk, columns: 4)
     private var diskColor: NSColor = .systemGreen
     private var writeColor: NSColor = .systemBlue
 
@@ -44,9 +43,6 @@ final class DiskDetailView: NSView, ThemeAware {
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(subtitleLabel)
-
-        gauge.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(gauge)
 
         valueLabel.font = .monospacedDigitSystemFont(ofSize: 28, weight: .semibold)
         valueLabel.alignment = .right
@@ -92,21 +88,16 @@ final class DiskDetailView: NSView, ThemeAware {
 
             titleTopSingle,
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: valueLabel.leadingAnchor, constant: -12),
+
+            valueLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            valueLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
 
             subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
             subtitleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
             subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
 
-            gauge.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 12),
-            gauge.leadingAnchor.constraint(equalTo: leadingAnchor),
-            gauge.heightAnchor.constraint(equalToConstant: 14),
-
-            valueLabel.centerYAnchor.constraint(equalTo: gauge.centerYAnchor),
-            valueLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
-            gauge.trailingAnchor.constraint(equalTo: valueLabel.leadingAnchor, constant: -10),
-
-            activeChartTitle.topAnchor.constraint(equalTo: gauge.bottomAnchor, constant: 14),
+            activeChartTitle.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 14),
             activeChartTitle.leadingAnchor.constraint(equalTo: leadingAnchor),
 
             activeChart.topAnchor.constraint(equalTo: activeChartTitle.bottomAnchor, constant: 6),
@@ -191,12 +182,8 @@ final class DiskDetailView: NSView, ThemeAware {
         // 实时指标取选中盘；该盘无驱动统计（如刚接入）时显示不可用
         let per = identity.flatMap { iokit?.perDisk[$0.bsdName] }
 
-        let active = per?.activeTimePercent ?? 0
-        valueLabel.stringValue = Formats.percent(active)
+        valueLabel.stringValue = Formats.percent(per?.activeTimePercent ?? 0)
         valueLabel.textColor = diskColor
-        gauge.color = diskColor
-        gauge.segmentCount = 60
-        gauge.ratio = active / 100
 
         activeChartTitle.textColor = theme.textSecondary
         rateChartTitle.textColor = theme.textSecondary
@@ -215,20 +202,20 @@ final class DiskDetailView: NSView, ThemeAware {
         ]
         rateChart.yMax = Self.niceMax(values: zip(reads, writes).map { $0.0 + $0.1 })
 
-        var items: [(String, String)] = [
-            ("读取速度", per.map { Formats.rate($0.readPerSecond) } ?? "不可用"),
-            ("写入速度", per.map { Formats.rate($0.writePerSecond) } ?? "不可用"),
-            ("总读取量", per.map { Formats.memory($0.totalReadBytes) } ?? "不可用"),
-            ("总写入量", per.map { Formats.memory($0.totalWriteBytes) } ?? "不可用"),
-            ("活跃时间", per.map { Formats.percent($0.activeTimePercent) } ?? "不可用"),
-            ("平均响应时间", per?.avgResponseMs.map { String(format: "%.1f ms", $0) } ?? "不可用"),
-            ("容量", identity.map { $0.size > 0 ? Formats.memory($0.size) : "不可用" } ?? "不可用"),
-        ]
         let fs = identity?.fileSystem ?? ""
-        items.append(("已格式化", fs.isEmpty ? "不可用" : fs))
-        items.append(("系统磁盘", identity.map { $0.isSystemDisk ? "是" : "否" } ?? "不可用"))
-        items.append(("类型", identity?.interconnect ?? "不可用"))
-        metrics.configure(items: items, columns: 4)
+        let items: [(symbol: String, title: String, value: String)] = [
+            (symbol: "arrow.down", title: "读取速度", value: per.map { Formats.rate($0.readPerSecond) } ?? "不可用"),
+            (symbol: "arrow.up", title: "写入速度", value: per.map { Formats.rate($0.writePerSecond) } ?? "不可用"),
+            (symbol: "tray.and.arrow.down", title: "总读取量", value: per.map { Formats.memory($0.totalReadBytes) } ?? "不可用"),
+            (symbol: "tray.and.arrow.up", title: "总写入量", value: per.map { Formats.memory($0.totalWriteBytes) } ?? "不可用"),
+            (symbol: "clock", title: "活跃时间", value: per.map { Formats.percent($0.activeTimePercent) } ?? "不可用"),
+            (symbol: "timer", title: "平均响应时间", value: per?.avgResponseMs.map { String(format: "%.1f ms", $0) } ?? "不可用"),
+            (symbol: "internaldrive", title: "容量", value: identity.map { $0.size > 0 ? Formats.memory($0.size) : "不可用" } ?? "不可用"),
+            (symbol: "doc.text", title: "已格式化", value: fs.isEmpty ? "不可用" : fs),
+            (symbol: "star", title: "系统磁盘", value: identity.map { $0.isSystemDisk ? "是" : "否" } ?? "不可用"),
+            (symbol: "cable.connector", title: "类型", value: identity?.interconnect ?? "不可用"),
+        ]
+        metrics.configure(items: items)
     }
 
     private static func niceMax(values: [Double]) -> Double {
@@ -247,7 +234,6 @@ final class DiskDetailView: NSView, ThemeAware {
         rateChartTitle.textColor = theme.textSecondary
         activeCaption.textColor = theme.textSecondary
         rateCaption.textColor = theme.textSecondary
-        gauge.color = diskColor
         metrics.applyTheme()
         activeChart.needsDisplay = true
         rateChart.needsDisplay = true

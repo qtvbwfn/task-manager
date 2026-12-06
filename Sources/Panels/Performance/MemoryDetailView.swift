@@ -10,7 +10,7 @@ final class MemoryDetailView: NSView, ThemeAware {
     private let chart = ChartView()
     private let chartTitle = NSTextField(labelWithString: "内存使用率")
     private let rollingTitle = NSTextField(labelWithString: "滚动历史")
-    private let metrics = MetricGridView()
+    private let metrics = MetricCardGridView(kind: .memory, columns: 4)
     private let color: NSColor
 
     init(color: NSColor) {
@@ -29,8 +29,9 @@ final class MemoryDetailView: NSView, ThemeAware {
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(subtitleLabel)
 
+        // 与 CPU 详情一致的分段进度条（60 段 / 14pt）
         bar.orientation = .horizontal
-        bar.segmentCount = 30
+        bar.segmentCount = 60
         bar.color = color
         bar.translatesAutoresizingMaskIntoConstraints = false
         addSubview(bar)
@@ -46,7 +47,6 @@ final class MemoryDetailView: NSView, ThemeAware {
         chart.showsGrid = true
         chart.yMin = 0
         chart.yMax = 1
-        chart.sampleCapacity = 0
         chart.translatesAutoresizingMaskIntoConstraints = false
         addSubview(chart)
 
@@ -62,7 +62,7 @@ final class MemoryDetailView: NSView, ThemeAware {
 
             bar.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 10),
             bar.leadingAnchor.constraint(equalTo: leadingAnchor),
-            bar.heightAnchor.constraint(equalToConstant: 12),
+            bar.heightAnchor.constraint(equalToConstant: 14),
 
             valueLabel.leadingAnchor.constraint(equalTo: bar.trailingAnchor, constant: 12),
             valueLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -106,17 +106,17 @@ final class MemoryDetailView: NSView, ThemeAware {
         chart.series = [.init(values: history.memoryUsed, color: color, fill: true)]
 
         metrics.configure(items: [
-            ("已用", Formats.memory(used)),
-            ("可用", Formats.memory(system?.memoryAvailable ?? 0)),
-            ("缓存", Formats.memory(system?.memoryCached ?? 0)),
-            ("已压缩", Formats.memory(system?.memoryCompressed ?? 0)),
-            ("联动", Formats.memory(system?.memoryWired ?? 0)),
-            ("交换已用", Formats.memory(system?.swapUsed ?? 0)),
-            ("交换总量", Formats.memory(system?.swapTotal ?? 0)),
-            ("换入", "\(system?.pageIns ?? 0)"),
-            ("换出", "\(system?.pageOuts ?? 0)"),
-            ("压力", pressureName(system?.memoryPressure ?? -1)),
-        ], columns: 5)
+            (symbol: "memorychip", title: "已用", value: Formats.memory(used)),
+            (symbol: "checkmark.circle", title: "可用", value: Formats.memory(system?.memoryAvailable ?? 0)),
+            (symbol: "square.stack.3d.down.right", title: "缓存", value: Formats.memory(system?.memoryCached ?? 0)),
+            (symbol: "archivebox", title: "已压缩", value: Formats.memory(system?.memoryCompressed ?? 0)),
+            (symbol: "link", title: "联动", value: Formats.memory(system?.memoryWired ?? 0)),
+            (symbol: "arrow.triangle.swap", title: "交换已用", value: Formats.memory(system?.swapUsed ?? 0)),
+            (symbol: "arrow.triangle.swap", title: "交换总量", value: Formats.memory(system?.swapTotal ?? 0)),
+            (symbol: "arrow.down", title: "换入", value: "\(system?.pageIns ?? 0)"),
+            (symbol: "arrow.up", title: "换出", value: "\(system?.pageOuts ?? 0)"),
+            (symbol: "speedometer", title: "压力", value: pressureName(system?.memoryPressure ?? -1)),
+        ])
     }
 
     private func pressureName(_ level: Int32) -> String {

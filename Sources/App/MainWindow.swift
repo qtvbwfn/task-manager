@@ -175,6 +175,9 @@ final class MainViewController: NSViewController, NSMenuItemValidation {
             case .processes:
                 currentPanels = [.processes]
                 Sampler.shared.setPanels([.processes])
+            case .users:
+                currentPanels = [.users]
+                Sampler.shared.setPanels([.users])
             default:
                 currentPanels = []
                 Sampler.shared.setPanels([])

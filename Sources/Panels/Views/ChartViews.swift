@@ -5,7 +5,7 @@ enum RenderFlags {
     static let glow = Foundation.ProcessInfo.processInfo.environment["TM_NOGLOW"] == nil
 }
 
-/// 自绘折线图：网格 + 发光描边 + 右端三角游标。所有颜色经 Theme 解析，主题切换自动适配。
+/// 自绘折线图：外围边框 + 网格 + 发光描边 + 右端三角游标。所有颜色经 Theme 解析，主题切换自动适配。
 final class ChartView: NSView {
     struct Series {
         let values: [Double]
@@ -51,6 +51,9 @@ final class ChartView: NSView {
         }
 
         let range = max(yMax - yMin, 0.0001)
+        // 平滑贝塞尔在尖峰处会过冲出绘图区（NSView 不默认裁剪），压到图表下方文字上——整段曲线裁剪在绘图区内
+        context.saveGState()
+        context.clip(to: plot)
         for item in series where item.values.count > 1 {
             let count = item.values.count
             let capacity = max(sampleCapacity, count, 2)
@@ -133,7 +136,10 @@ final class ChartView: NSView {
                 context.fillPath()
             }
         }
+        context.restoreGState()
 
+        // 外围边框压在曲线之上：贴边平线的辉光不会吃掉边框
+        drawBorder(context, bounds: plot)
         drawAxisLabels(in: plot)
     }
 
@@ -180,6 +186,13 @@ final class ChartView: NSView {
         draw(rightAxisLabels, rightAligned: true)
     }
 
+    /// 外围边框：比网格线实一点（不降透明度），内缩 0.5pt 保证 1pt 线完整落在视图内
+    private func drawBorder(_ context: CGContext, bounds: NSRect) {
+        context.setStrokeColor(Theme.shared.separator.cgColor)
+        context.setLineWidth(1)
+        context.stroke(bounds.insetBy(dx: 0.5, dy: 0.5))
+    }
+
     private func drawGrid(_ context: CGContext, bounds: NSRect) {
         let color = Theme.shared.separator.withAlphaComponent(0.5).cgColor
         context.setStrokeColor(color)
@@ -216,6 +229,11 @@ final class SparklineView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext, bounds.width > 2, bounds.height > 2 else { return }
         guard values.count > 1 else { return }
+
+        // 与主图一致：尖峰平滑过冲不越出自身边界，避免压到相邻卡片
+        context.saveGState()
+        context.clip(to: bounds)
+        defer { context.restoreGState() }
 
         let minValue = values.min() ?? 0
         let maxValue = values.max() ?? 1

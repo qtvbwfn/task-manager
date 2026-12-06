@@ -1,6 +1,6 @@
 import AppKit
 
-// MARK: - 通用状态卡（热压力 / 热点）
+// MARK: - 通用状态卡（散热状态 / 最高温度）
 
 final class ThermalStatCardView: NSView, ThemeAware {
     private let iconView = NSImageView()
@@ -94,7 +94,6 @@ final class TemperatureSensorCardView: NSView, ThemeAware {
         addSubview(valueLabel)
 
         chart.showsGrid = true
-        chart.sampleCapacity = 0
         chart.glow = true
         chart.yMin = 0
         chart.yMax = 100
@@ -147,7 +146,7 @@ final class TemperatureSensorCardView: NSView, ThemeAware {
     }
 }
 
-// MARK: - 温度详情（对标 TMOG：热点仪表 + CPU/SoC 热点曲线 + 热压力/热点卡 + 温度传感器网格）
+// MARK: - 温度详情（对标 TMOG：最高温度曲线 + 散热状态/最高温度卡 + 温度传感器网格）
 
 final class TemperatureDetailView: NSView, ThemeAware {
     private struct SensorDefinition {
@@ -158,13 +157,12 @@ final class TemperatureDetailView: NSView, ThemeAware {
 
     private let titleLabel = NSTextField(labelWithString: "温度")
     private let subtitleLabel = NSTextField(labelWithString: "")
-    private let gauge = SegmentedBarView()
     private let valueLabel = NSTextField(labelWithString: "")
-    private let sectionTitle = NSTextField(labelWithString: "CPU / SoC 热点")
+    private let sectionTitle = NSTextField(labelWithString: "CPU / SoC 最高温度")
     private let chart = ChartView()
     private let rollingTitle = NSTextField(labelWithString: "滚动历史")
-    private let pressureCard = ThermalStatCardView(symbol: "thermometer", title: "热压力")
-    private let hotspotCard = ThermalStatCardView(symbol: "flame.fill", title: "热点")
+    private let coolingCard = ThermalStatCardView(symbol: "thermometer", title: "散热状态")
+    private let peakCard = ThermalStatCardView(symbol: "flame.fill", title: "最高温度")
     private let sensorTitle = NSTextField(labelWithString: "温度传感器")
     private let sensorGrid = NSStackView()
     private var sensorCards: [TemperatureSensorCardView] = []
@@ -184,12 +182,6 @@ final class TemperatureDetailView: NSView, ThemeAware {
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(subtitleLabel)
 
-        gauge.orientation = .horizontal
-        gauge.segmentCount = 60
-        gauge.color = color
-        gauge.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(gauge)
-
         valueLabel.font = .monospacedDigitSystemFont(ofSize: 28, weight: .semibold)
         valueLabel.alignment = .right
         valueLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -202,7 +194,6 @@ final class TemperatureDetailView: NSView, ThemeAware {
         chart.showsGrid = true
         chart.yMin = 0
         chart.yMax = 110
-        chart.sampleCapacity = 0
         chart.axisLabelFontSize = 11
         chart.rightAxisLabels = [(1, "110.0 °C")]
         chart.translatesAutoresizingMaskIntoConstraints = false
@@ -212,7 +203,7 @@ final class TemperatureDetailView: NSView, ThemeAware {
         rollingTitle.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rollingTitle)
 
-        let infoRow = NSStackView(views: [pressureCard, hotspotCard])
+        let infoRow = NSStackView(views: [coolingCard, peakCard])
         infoRow.orientation = .horizontal
         infoRow.spacing = 10
         infoRow.distribution = .fillEqually
@@ -247,20 +238,16 @@ final class TemperatureDetailView: NSView, ThemeAware {
         NSLayoutConstraint.activate([
             titleLabel.topAnchor.constraint(equalTo: topAnchor),
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: valueLabel.leadingAnchor, constant: -12),
+
+            valueLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            valueLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
 
             subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
             subtitleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
             subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
 
-            gauge.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 12),
-            gauge.leadingAnchor.constraint(equalTo: leadingAnchor),
-            gauge.heightAnchor.constraint(equalToConstant: 12),
-
-            valueLabel.leadingAnchor.constraint(equalTo: gauge.trailingAnchor, constant: 12),
-            valueLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
-            valueLabel.centerYAnchor.constraint(equalTo: gauge.centerYAnchor),
-
-            sectionTitle.topAnchor.constraint(equalTo: gauge.bottomAnchor, constant: 14),
+            sectionTitle.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 14),
             sectionTitle.leadingAnchor.constraint(equalTo: leadingAnchor),
 
             chart.topAnchor.constraint(equalTo: sectionTitle.bottomAnchor, constant: 6),
@@ -312,17 +299,15 @@ final class TemperatureDetailView: NSView, ThemeAware {
     func update(history: HistorySnapshot, iokit: IOKitSample?) {
         let current = iokit?.temperature
         let thermal = thermalText(Foundation.ProcessInfo.processInfo.thermalState)
-        subtitleLabel.stringValue = "热压力 \(thermal)"
+        subtitleLabel.stringValue = "散热状态 \(thermal)"
 
         valueLabel.stringValue = current.map { String(format: "%.1f °C", $0) } ?? "不可用"
         valueLabel.textColor = color
-        gauge.color = color
-        gauge.ratio = min(max((current ?? 0) / 110, 0), 1)
 
         chart.series = [.init(values: history.temperature, color: color, fill: true)]
 
-        pressureCard.update(thermal)
-        hotspotCard.update(current.map { String(format: "%.1f °C", $0) } ?? "不可用")
+        coolingCard.update(thermal)
+        peakCard.update(current.map { String(format: "%.1f °C", $0) } ?? "不可用")
 
         for (index, definition) in sensorDefinitions.enumerated() where index < sensorCards.count {
             sensorCards[index].update(
@@ -335,9 +320,9 @@ final class TemperatureDetailView: NSView, ThemeAware {
     private func thermalText(_ state: Foundation.ProcessInfo.ThermalState) -> String {
         switch state {
         case .nominal: return "正常"
-        case .fair: return "温度偏高"
-        case .serious: return "温度较高"
-        case .critical: return "温度过高"
+        case .fair: return "偏高"
+        case .serious: return "较高"
+        case .critical: return "过高"
         @unknown default: return "未知"
         }
     }
@@ -350,9 +335,8 @@ final class TemperatureDetailView: NSView, ThemeAware {
         sectionTitle.textColor = theme.textSecondary
         rollingTitle.textColor = theme.textSecondary
         sensorTitle.textColor = theme.textPrimary
-        gauge.color = color
-        pressureCard.applyTheme()
-        hotspotCard.applyTheme()
+        coolingCard.applyTheme()
+        peakCard.applyTheme()
         sensorCards.forEach { $0.applyTheme() }
         chart.needsDisplay = true
     }

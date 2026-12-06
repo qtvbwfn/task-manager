@@ -50,12 +50,37 @@ enum SelfTest {
             "self cpu=\(selfUsage.map { String(format: "%.2f%%", $0.cpuPercent) } ?? "nil")"
         )
 
+        // 5b. 进程详情：峰值内存 + 按进程识别体系结构（Mach-O 头）
+        let detail = sampler.detail(pid: getpid(), path: Bundle.main.executablePath ?? CommandLine.arguments[0])
+        check(
+            "进程详情/体系结构",
+            detail != nil && detail!.peakFootprint > 0 && detail!.architecture != "不可用",
+            "peak=\(detail?.peakFootprint ?? 0) arch=\(detail?.architecture ?? "nil")"
+        )
+
         // 6. 磁盘标识（IOBlockStorageDevice→Driver→IOMedia + statfs 系统盘映射）
         let disk = DiskInfo.primary
         check(
             "磁盘标识",
             disk != nil && disk!.size > 0 && disk!.bsdName.hasPrefix("disk") && disk!.isSystemDisk,
             "model=\(disk?.model ?? "nil") bsd=\(disk?.bsdName ?? "nil") medium=\(disk?.medium ?? "nil") interconnect=\(disk?.interconnect ?? "nil") size=\(disk?.size ?? 0) system=\(disk.map { $0.isSystemDisk ? "yes" : "no" } ?? "nil") fs=\(disk?.fileSystem ?? "nil")"
+        )
+
+        // 7. 启动应用扫描（LaunchAgents plist + print-disabled 覆盖表 + 权限串格式化）
+        let startups = StartupScanner.scan()
+        let perms = StartupScanner.permissionString(mode: 0o644)
+        check(
+            "启动应用扫描",
+            !startups.isEmpty && perms == "-rw-r--r-- (644)",
+            "count=\(startups.count) perms=\(perms) sample=\(startups.first?.label ?? "nil") disabled=\(startups.filter { !$0.enabled }.count)"
+        )
+
+        // 8. 服务扫描（LaunchDaemons + 进程路径运行判定）
+        let services = ServiceScanner.scan()
+        check(
+            "服务扫描",
+            services.count > 50 && services.contains { $0.running } && services.allSatisfy { $0.path.hasSuffix(".plist") },
+            "count=\(services.count) running=\(services.filter { $0.running }.count) sample=\(services.first?.label ?? "nil")"
         )
 
         print(failures == 0 ? "SELFTEST OK" : "SELFTEST FAILED (\(failures) 项)")

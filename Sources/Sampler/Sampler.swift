@@ -191,9 +191,9 @@ final class Sampler {
         return storedHistory
     }
 
-    /// 选中进程的按需详情（Footprint / 磁盘 IO），只在进程页详情区使用。
-    func processDetail(pid: pid_t) -> ProcessDetail? {
-        processSampler.detail(pid: pid)
+    /// 选中进程的按需详情（Footprint / 峰值 / 体系结构 / 磁盘 IO），只在 UI 线程调用。
+    func processDetail(pid: pid_t, path: String) -> ProcessDetail? {
+        processSampler.detail(pid: pid, path: path)
     }
 
     private init() {}
@@ -202,9 +202,9 @@ final class Sampler {
     func setPanels(_ panels: Set<PanelID>) {
         queue.async { [weak self] in
             guard let self else { return }
-            self.needsProcesses = panels.contains(.processes) || panels.contains(.summary) || panels.contains(.performance)
-            // 进程页需要 1 Hz 实时 CPU；系统概要/性能页进程列表可降到 0.5 Hz（Top 表本身 0.25 Hz 重排）
-            self.needsFastProcesses = panels.contains(.processes)
+            self.needsProcesses = panels.contains(.processes) || panels.contains(.users) || panels.contains(.summary) || panels.contains(.performance)
+            // 进程页/用户页需要 1 Hz 实时 CPU；系统概要/性能页进程列表可降到 0.5 Hz（Top 表本身 0.25 Hz 重排）
+            self.needsFastProcesses = panels.contains(.processes) || panels.contains(.users)
             self.needsSystem = panels.contains(.summary) || panels.contains(.performance)
             let shouldRun = !panels.isEmpty
             if shouldRun != self.active {

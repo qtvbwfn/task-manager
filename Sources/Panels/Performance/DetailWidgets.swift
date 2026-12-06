@@ -1,71 +1,135 @@
 import AppKit
 
-// MARK: - 指标网格
+// MARK: - 指标卡片（能耗页样式：图标 + 标题 + 数值）
 
-final class MetricGridView: NSView {
-    private var grid: NSGridView?
-    private var valueLabels: [(label: NSTextField, value: NSTextField)] = []
+final class MetricCardView: NSView, ThemeAware {
+    private let iconView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let valueLabel = NSTextField(labelWithString: "不可用")
+    private let kind: SubsystemKind
 
-    init() {
+    init(symbol: String, title: String, kind: SubsystemKind) {
+        self.kind = kind
         super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 56).isActive = true
+
+        iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        iconView.imageScaling = .scaleProportionallyDown
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(iconView)
+
+        titleLabel.stringValue = title
+        titleLabel.font = .systemFont(ofSize: 11)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(titleLabel)
+
+        valueLabel.font = .monospacedDigitSystemFont(ofSize: 16, weight: .semibold)
+        valueLabel.lineBreakMode = .byTruncatingTail
+        valueLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(valueLabel)
+
+        NSLayoutConstraint.activate([
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 18),
+            iconView.heightAnchor.constraint(equalToConstant: 18),
+
+            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10),
+            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 9),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+
+            valueLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            valueLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
+            valueLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+        ])
+        applyTheme()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(items: [(String, String)], columns: Int = 4) {
-        grid?.removeFromSuperview()
-        valueLabels.removeAll()
-
-        var rows: [[NSView]] = []
-        var currentRow: [NSView] = []
-
-        for (label, value) in items {
-            let labelView = NSTextField(labelWithString: label)
-            labelView.font = .systemFont(ofSize: 14)
-            labelView.textColor = Theme.shared.textSecondary
-            labelView.setContentHuggingPriority(.required, for: .horizontal)
-
-            let valueView = NSTextField(labelWithString: value)
-            valueView.font = .monospacedDigitSystemFont(ofSize: 20, weight: .semibold)
-            valueView.textColor = Theme.shared.textPrimary
-            valueView.lineBreakMode = .byTruncatingTail
-            valueView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-            let column = NSStackView(views: [labelView, valueView])
-            column.orientation = .vertical
-            column.spacing = 1
-            column.alignment = .leading
-            currentRow.append(column)
-            valueLabels.append((labelView, valueView))
-
-            if currentRow.count == columns {
-                rows.append(currentRow)
-                currentRow = []
-            }
-        }
-        if !currentRow.isEmpty { rows.append(currentRow) }
-
-        let newGrid = NSGridView(views: rows)
-        newGrid.rowSpacing = 8
-        newGrid.columnSpacing = 18
-        newGrid.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(newGrid)
-        // 列摊满整宽：多余宽度均分到所有 .fill 列，避免数据挤在左侧（对标 TMOG）
-        for index in 0..<newGrid.numberOfColumns { newGrid.column(at: index).xPlacement = .fill }
-        NSLayoutConstraint.activate([
-            newGrid.leadingAnchor.constraint(equalTo: leadingAnchor),
-            newGrid.trailingAnchor.constraint(equalTo: trailingAnchor),
-            newGrid.topAnchor.constraint(equalTo: topAnchor),
-            newGrid.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-        grid = newGrid
+    func update(_ value: String) {
+        valueLabel.stringValue = value
     }
 
     func applyTheme() {
-        for pair in valueLabels {
-            pair.label.textColor = Theme.shared.textSecondary
-            pair.value.textColor = Theme.shared.textPrimary
+        let theme = Theme.shared
+        layer?.backgroundColor = theme.cardBackground.withAlphaComponent(0.55).cgColor
+        layer?.borderColor = theme.separator.withAlphaComponent(0.6).cgColor
+        titleLabel.textColor = theme.textSecondary
+        valueLabel.textColor = theme.textPrimary
+        iconView.contentTintColor = theme.color(kind)
+    }
+}
+
+// MARK: - 指标卡片网格（能耗页底部样式；标题不变时只刷新数值，不重建视图）
+
+final class MetricCardGridView: NSView, ThemeAware {
+    private let stack = NSStackView()
+    private var cards: [MetricCardView] = []
+    private var titles: [String] = []
+    private let kind: SubsystemKind
+    private let columns: Int
+
+    init(kind: SubsystemKind, columns: Int) {
+        self.kind = kind
+        self.columns = columns
+        super.init(frame: .zero)
+        stack.orientation = .vertical
+        stack.spacing = 10
+        stack.alignment = .width
+        stack.distribution = .fillEqually
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(items: [(symbol: String, title: String, value: String)]) {
+        let newTitles = items.map(\.title)
+        if newTitles != titles {
+            titles = newTitles
+            rebuild(items)
+        } else {
+            for (index, card) in cards.enumerated() where index < items.count {
+                card.update(items[index].value)
+            }
         }
+    }
+
+    private func rebuild(_ items: [(symbol: String, title: String, value: String)]) {
+        stack.arrangedSubviews.forEach {
+            stack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        cards = items.map { MetricCardView(symbol: $0.symbol, title: $0.title, kind: kind) }
+
+        for start in stride(from: 0, to: cards.count, by: columns) {
+            let end = min(start + columns, cards.count)
+            var rowViews: [NSView] = cards[start..<end].map { $0 }
+            // 最后一行不足 columns 个时用空白占位，保证各列等宽
+            while rowViews.count < columns { rowViews.append(NSView()) }
+            let row = NSStackView(views: rowViews)
+            row.orientation = .horizontal
+            row.spacing = 10
+            row.distribution = .fillEqually
+            row.alignment = .centerY
+            stack.addArrangedSubview(row)
+        }
+    }
+
+    func applyTheme() {
+        cards.forEach { $0.applyTheme() }
     }
 }
 

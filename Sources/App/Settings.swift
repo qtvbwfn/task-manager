@@ -9,7 +9,7 @@ enum PanelID: String, CaseIterable {
         case .performance: return "性能"
         case .processes: return "进程"
         case .systemInfo: return "系统信息"
-        case .startup: return "登录项"
+        case .startup: return "启动应用"
         case .users: return "用户"
         case .services: return "服务"
         }
@@ -21,7 +21,7 @@ enum PanelID: String, CaseIterable {
         case .performance: return "chart.xyaxis.line"
         case .processes: return "list.bullet.rectangle"
         case .systemInfo: return "info.circle"
-        case .startup: return "play.circle"
+        case .startup: return "power"
         case .users: return "person.2"
         case .services: return "gearshape.2"
         }

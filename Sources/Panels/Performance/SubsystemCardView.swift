@@ -43,7 +43,6 @@ final class SubsystemCardView: NSView {
         addSubview(iconView)
 
         sparkline.translatesAutoresizingMaskIntoConstraints = false
-        sparkline.sampleCapacity = 0
         addSubview(sparkline)
 
         NSLayoutConstraint.activate([

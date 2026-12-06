@@ -42,6 +42,9 @@ struct ProcessInfo: Sendable {
 struct ProcessDetail: Sendable {
     let footprint: UInt64
     let resident: UInt64
+    let peakFootprint: UInt64
+    /// 可执行文件架构（x64 / arm64 / 通用 / 脚本…），Rosetta 运行时附加标注
+    let architecture: String
     let diskBytesRead: UInt64
     let diskBytesWritten: UInt64
     let diskReadPerSecond: Double

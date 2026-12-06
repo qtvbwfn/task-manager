@@ -35,15 +35,10 @@ final class ProcessesPanelViewController: PanelBaseViewController, NSOutlineView
     private var sortAscending = false
     private var isVisiblePanel = false
     private var reloadCounter = 0
+    private var isMenuOpen = false
+    private let processActions = ProcessActionController()
 
     private let iconCache = NSCache<NSString, NSImage>()
-
-    private static let architecture: String = {
-        var buffer = [CChar](repeating: 0, count: 64)
-        var size = 64
-        let result = sysctlbyname("hw.machine", &buffer, &size, nil, 0)
-        return result == 0 ? String(cString: buffer) : "未知"
-    }()
 
     init() { super.init(title: "进程") }
 
@@ -118,13 +113,15 @@ final class ProcessesPanelViewController: PanelBaseViewController, NSOutlineView
         func fitted(_ text: String, padding: CGFloat = 10) -> CGFloat {
             ceil((text as NSString).size(withAttributes: [.font: mono]).width) + padding
         }
+        // 表头额外预留排序箭头空间，避免当前排序列标题被截断
+        func header(_ text: String) -> CGFloat { fitted(text, padding: 30) }
         let columns: [(id: String, title: String, width: CGFloat, minWidth: CGFloat, alignment: NSTextAlignment)] = [
             ("name", "名称", 320, 180, .left),
             ("pid", "PID", fitted("9999999"), 44, .right),
             ("status", "状态", fitted("运行中"), 44, .left),
-            ("user", "用户", fitted("windowserver"), 56, .left),
-            ("cpu", "CPU", fitted("100.0%"), 46, .right),
-            ("memory", "内存", max(fitted("999.9 MB"), fitted("999.99 GB")), 58, .right),
+            ("user", "用户名", max(fitted("windowserver"), header("用户名")), 56, .left),
+            ("cpu", "CPU 使用率", max(fitted("100.0%"), header("CPU 使用率")), 46, .right),
+            ("memory", "内存使用量", max(fitted("999.9 MB"), fitted("999.99 GB"), header("内存使用量")), 58, .right),
         ]
 
         for column in columns {
@@ -149,8 +146,6 @@ final class ProcessesPanelViewController: PanelBaseViewController, NSOutlineView
         outlineView.intercellSpacing = NSSize(width: 0, height: 0)
 
         let menu = NSMenu()
-        let killItem = menu.addItem(withTitle: "结束进程…", action: #selector(killSelectedProcess), keyEquivalent: "")
-        killItem.target = self
         menu.delegate = self
         outlineView.menu = menu
 
@@ -182,7 +177,8 @@ final class ProcessesPanelViewController: PanelBaseViewController, NSOutlineView
     // MARK: - 数据
 
     @objc private func samplerUpdated() {
-        guard isVisiblePanel else { return }
+        // 菜单打开期间暂停刷新，避免行重排导致菜单目标与高亮行错位
+        guard isVisiblePanel, !isMenuOpen else { return }
         reloadCounter += 1
         if reloadCounter % 2 == 0 {
             reloadTree()
@@ -216,6 +212,13 @@ final class ProcessesPanelViewController: PanelBaseViewController, NSOutlineView
 
     func controlTextDidChange(_ obj: Notification) {
         reloadTree()
+    }
+
+    /// Dock 中可见的常规应用 PID；菜单栏应用/后台型 .app 归后台进程。
+    private static func guiApplicationPids() -> Set<pid_t> {
+        Set(NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .map(\.processIdentifier))
     }
 
     private func comparator(_ a: ProcessInfo, _ b: ProcessInfo) -> Bool {
@@ -288,19 +291,46 @@ final class ProcessesPanelViewController: PanelBaseViewController, NSOutlineView
             let nodes = filtered.sorted(by: comparator).map { node(for: $0) }
             newGroups.append(ProcessGroupNode(title: "我的进程 (\(nodes.count))", children: nodes))
         } else {
-            // 应用程序：按 .app bundle 分组（组内按 ppid 连树，子进程缩进一级）
-            var bundleMembers: [String: [ProcessInfo]] = [:]
+            // 对标 TMOG：只有 Dock 中可见的常规应用算“应用程序”，
+            // 其余（含菜单栏应用、XPC、守护进程）归“后台进程”；
+            // 应用的全部后代进程（如 Terminal 里的 shell/命令）缩进挂在应用下。
+            let fullByPid = Dictionary(
+                snapshot.map { ($0.pid, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let appRootPids = Self.guiApplicationPids()
+
+            func owningApplication(of process: ProcessInfo) -> pid_t? {
+                if appRootPids.contains(process.pid) { return process.pid }
+                var current = process
+                var visited: Set<pid_t> = [process.pid]
+                while current.ppid != current.pid, visited.insert(current.ppid).inserted {
+                    guard let parent = fullByPid[current.ppid] else { return nil }
+                    if appRootPids.contains(parent.pid) { return parent.pid }
+                    current = parent
+                }
+                return nil
+            }
+
+            var appMembers: [pid_t: [ProcessInfo]] = [:]
             var backgroundInfos: [ProcessInfo] = []
             for process in filtered {
-                if let bundle = process.appBundlePath {
-                    bundleMembers[bundle, default: []].append(process)
+                if let owner = owningApplication(of: process) {
+                    appMembers[owner, default: []].append(process)
                 } else {
                     backgroundInfos.append(process)
                 }
             }
+            // 搜索过滤后可能只剩子进程：补上应用根，保持缩进层级
+            for owner in Array(appMembers.keys) {
+                if (appMembers[owner] ?? []).allSatisfy({ $0.pid != owner }),
+                   let rootInfo = fullByPid[owner] {
+                    appMembers[owner]?.append(rootInfo)
+                }
+            }
 
             var appRoots: [ProcessNode] = []
-            for members in bundleMembers.values {
+            for members in appMembers.values {
                 appRoots.append(contentsOf: buildForest(members))
             }
             appRoots.sort { comparator($0.info, $1.info) }
@@ -311,7 +341,7 @@ final class ProcessesPanelViewController: PanelBaseViewController, NSOutlineView
                 newGroups.append(ProcessGroupNode(title: "应用程序 (\(appRoots.count))", children: appRoots))
             }
             if mode != .apps && !backgroundRoots.isEmpty {
-                newGroups.append(ProcessGroupNode(title: "后台 (\(backgroundRoots.count))", children: backgroundRoots))
+                newGroups.append(ProcessGroupNode(title: "后台进程 (\(backgroundInfos.count))", children: backgroundRoots))
             }
         }
 
@@ -336,7 +366,7 @@ final class ProcessesPanelViewController: PanelBaseViewController, NSOutlineView
             return
         }
         let parentName = Sampler.shared.processes.first(where: { $0.pid == info.ppid })?.name
-        detailView.update(info: info, parentName: parentName, detail: Sampler.shared.processDetail(pid: pid))
+        detailView.update(info: info, parentName: parentName, detail: Sampler.shared.processDetail(pid: pid, path: info.executablePath))
     }
 
     private func expandedNodes(in groups: [ProcessGroupNode]) -> [ProcessNode] {
@@ -516,106 +546,28 @@ final class ProcessesPanelViewController: PanelBaseViewController, NSOutlineView
         reloadTree()
     }
 
-    // MARK: - 结束进程
+    // MARK: - 右键菜单
+
+    func menuWillOpen(_ menu: NSMenu) {
+        isMenuOpen = true
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        isMenuOpen = false
+        reloadTree()
+    }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        let row = outlineView.clickedRow >= 0 ? outlineView.clickedRow : outlineView.selectedRow
-        menu.items.forEach { $0.isEnabled = (outlineView.item(atRow: row) as? ProcessNode) != nil }
-    }
+        menu.removeAllItems()
+        menu.autoenablesItems = false
 
-    @objc private func killSelectedProcess() {
         let row = outlineView.clickedRow >= 0 ? outlineView.clickedRow : outlineView.selectedRow
         guard row >= 0, let node = outlineView.item(atRow: row) as? ProcessNode else { return }
-        let info = node.info
-
-        let alert = NSAlert()
-        alert.messageText = "结束进程“\(info.name)”(PID \(info.pid))？"
-        alert.informativeText = info.uid == 0 || info.pid <= 100
-            ? "该进程属于系统关键进程或 root 用户，需要管理员授权。未保存的数据可能丢失。"
-            : "未保存的数据可能丢失。"
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "结束进程")
-        alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-
-        terminate(pid: info.pid, signal: SIGTERM)
-    }
-
-    private func terminate(pid: pid_t, signal: Int32) {
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            if kill(pid, signal) == 0 {
-                if signal == SIGTERM {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self?.checkTerminated(pid: pid) }
-                }
-                return
-            }
-            guard errno == EPERM else {
-                DispatchQueue.main.async { self?.showAlert(message: "无法结束进程", info: "错误码 \(errno)") }
-                return
-            }
-            // 权限不足：先 sudo（pam_tid → TouchID），失败回退 osascript（密码框）
-            if Self.runSudoKill(pid: pid, signal: signal) || Self.runOsascriptKill(pid: pid, signal: signal) {
-                if signal == SIGTERM {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self?.checkTerminated(pid: pid) }
-                }
-            } else {
-                DispatchQueue.main.async { self?.showAlert(message: "无法获得授权", info: "未能结束进程 \(pid)。") }
-            }
+        // 右键同时选中该行，详情面板与菜单操作保持一致
+        if outlineView.clickedRow >= 0, outlineView.clickedRow != outlineView.selectedRow {
+            outlineView.selectRowIndexes(IndexSet(integer: outlineView.clickedRow), byExtendingSelection: false)
         }
-    }
-
-    private func checkTerminated(pid: pid_t) {
-        var buffer = [CChar](repeating: 0, count: 1024)
-        if proc_pidpath(pid, &buffer, 1024) > 0 {
-            let alert = NSAlert()
-            alert.messageText = "进程 \(pid) 未退出"
-            alert.informativeText = "是否强制结束(SIGKILL)?"
-            alert.addButton(withTitle: "强制结束")
-            alert.addButton(withTitle: "取消")
-            alert.alertStyle = .warning
-            if alert.runModal() == .alertFirstButtonReturn {
-                terminate(pid: pid, signal: SIGKILL)
-            }
-        }
-    }
-
-    private func showAlert(message: String, info: String) {
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.informativeText = info
-        alert.runModal()
-    }
-
-    private static func runSudoKill(pid: pid_t, signal: Int32) -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
-        process.arguments = ["kill", "-\(signal)", "\(pid)"]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus == 0
-        } catch {
-            return false
-        }
-    }
-
-    private static func runOsascriptKill(pid: pid_t, signal: Int32) -> Bool {
-        let script = "do shell script \"kill -\(signal) \(pid)\" with administrator privileges"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus == 0
-        } catch {
-            return false
-        }
+        processActions.populate(menu, for: node.info)
     }
 }
 
@@ -775,8 +727,9 @@ final class NameCellView: NSTableCellView {
         }
     }
 
-    func update(name: String, icon: NSImage?, color: NSColor) {
+    func update(name: String, icon: NSImage?, color: NSColor, bold: Bool = false) {
         label.stringValue = name
+        label.font = .systemFont(ofSize: 13, weight: bold ? .semibold : .regular)
         baseColor = color
         label.textColor = backgroundStyle == .emphasized ? .white : color
         iconView.image = icon
@@ -874,7 +827,7 @@ final class ProcessDetailView: NSView {
             ("父进程", parentName.map { "\($0) (\(info.ppid))" } ?? "\(info.ppid)"),
             ("用户", info.userName),
             ("状态", info.statusName),
-            ("架构", ProcessesPanelViewController.architectureName),
+            ("体系结构", detail?.architecture ?? "不可用"),
         ])
         let lifetime = DetailSectionView(title: "生命周期", rows: [
             ("启动", Formats.date(info.startTime)),
@@ -887,9 +840,10 @@ final class ProcessDetailView: NSView {
             ("CPU 时间", Formats.cpuTime(info.cpuTimeNanos)),
         ])
         let memory = DetailSectionView(title: "内存", rows: [
-            ("Footprint", Formats.memory(detail?.footprint ?? info.resident)),
+            ("内存占用", Formats.memory(detail?.footprint ?? info.footprint)),
+            ("峰值", detail.map { Formats.memory($0.peakFootprint) } ?? "不可用"),
             ("常驻内存", Formats.memory(detail?.resident ?? info.resident)),
-            ("缺页", "\(info.faults)"),
+            ("页面错误", "\(info.faults)"),
         ])
         let diskRows: [(String, String)]
         if let detail {
@@ -969,6 +923,3 @@ final class DetailSectionView: NSView {
     }
 }
 
-extension ProcessesPanelViewController {
-    static var architectureName: String { architecture }
-}

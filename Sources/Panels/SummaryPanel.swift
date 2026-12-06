@@ -41,7 +41,7 @@ final class SummaryPanelViewController: PanelBaseViewController, NSTableViewData
         if let nameColumn = topTable.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("name")) {
             let gap = topTable.intercellSpacing.width * CGFloat(topTable.tableColumns.count - 1)
             let fixed = topTable.tableColumns.filter { $0 != nameColumn }.reduce(0.0) { $0 + $1.width }
-            nameColumn.width = max(140, clip.width - fixed - gap - 1)
+            nameColumn.width = max(150, clip.width - fixed - gap - 1)
         }
         let tableHeight = headerHeight + CGFloat(visibleRowCount) * topTable.rowHeight
         if abs(topTable.frame.width - clip.width) > 0.5 || abs(topTable.frame.height - tableHeight) > 0.5 {
@@ -181,10 +181,11 @@ final class SummaryPanelViewController: PanelBaseViewController, NSTableViewData
         tablePanel.addSubview(tableCountLabel)
 
         let columns: [(String, String, CGFloat, NSTextAlignment)] = [
-            // 列宽按最宽内容实测（monospacedDigit 13pt）：PID 6 位 49pt（macOS pid 上限 99998，7 位极端值截断可忽略）、
-            // CPU "100.0%" 49pt、内存 "999.9 MB"/"999.99 GB" ≤67pt；名称列吃掉剩余宽度
-            ("pid", "PID", 54, .right),
-            ("name", "名称", 140, .left),
+            // 列宽按最宽内容实测（TextCellView 左右各 4pt 内边距，列宽 = 文本宽 + 8）：
+            // PID 5 位 40.6pt（macOS pid 上限 99998）→ 50pt，再小会截断成 "434…"；
+            // CPU "100.0%" 56.2 → 59、内存 "999.99 GB" 74 → 77；名称列吃掉剩余宽度
+            ("pid", "PID", 50, .right),
+            ("name", "名称", 150, .left),
             ("cpu", "CPU", 59, .right),
             ("memory", "内存", 77, .right),
         ]
@@ -229,8 +230,9 @@ final class SummaryPanelViewController: PanelBaseViewController, NSTableViewData
         row1.translatesAutoresizingMaskIntoConstraints = false
         row1.setContentHuggingPriority(.defaultLow, for: .vertical)
         gaugeStack.widthAnchor.constraint(equalToConstant: 168).isActive = true
-        // 表格面板 403pt（PID 列缩窄省出 13pt 让给 CPU 概览图表），概览面板吃剩余宽度
-        tablePanel.widthAnchor.constraint(equalToConstant: 403).isActive = true
+        // 表格面板 349pt = 四列总宽 336 + 滚动区左右边距 12 + 1pt 余量：不留死空间，
+        // 省出的宽度全部让给 CPU 概览图表（概览面板吃剩余宽度）
+        tablePanel.widthAnchor.constraint(equalToConstant: 349).isActive = true
 
         // 行 2：内存
         memoryCard.translatesAutoresizingMaskIntoConstraints = false

@@ -265,7 +265,7 @@ final class PerformancePanelViewController: PanelBaseViewController {
             case .thermal:
                 card.update(
                     line1: iokit?.temperature.map { String(format: "%.1f °C", $0) } ?? "不可用",
-                    line2: "热压力 " + thermalText(Foundation.ProcessInfo.processInfo.thermalState),
+                    line2: "散热状态 " + thermalText(Foundation.ProcessInfo.processInfo.thermalState),
                     values: history.temperature,
                     color: Theme.shared.color(color)
                 )
@@ -282,12 +282,13 @@ final class PerformancePanelViewController: PanelBaseViewController {
                 title: "GPU",
                 value: iokit?.gpuUtilization.map { Formats.percent($0) } ?? "不可用",
                 subtitle: IOKitSampler.gpuModel,
+                ratio: (iokit?.gpuUtilization ?? 0) / 100,
                 chartValues: history.gpuUtilization,
                 chartTitle: "GPU 利用率",
                 color: Theme.shared.color(.gpu),
                 metrics: [
-                    ("利用率", iokit?.gpuUtilization.map { Formats.percent($0) } ?? "不可用"),
-                    ("型号", IOKitSampler.gpuModel),
+                    (symbol: "speedometer", title: "利用率", value: iokit?.gpuUtilization.map { Formats.percent($0) } ?? "不可用"),
+                    (symbol: "display", title: "型号", value: IOKitSampler.gpuModel),
                 ]
             )
         case .disk:
@@ -312,9 +313,9 @@ final class PerformancePanelViewController: PanelBaseViewController {
     private func thermalText(_ state: Foundation.ProcessInfo.ThermalState) -> String {
         switch state {
         case .nominal: return "正常"
-        case .fair: return "温度偏高"
-        case .serious: return "温度较高"
-        case .critical: return "温度过高"
+        case .fair: return "偏高"
+        case .serious: return "较高"
+        case .critical: return "过高"
         @unknown default: return "未知"
         }
     }

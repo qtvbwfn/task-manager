@@ -14,7 +14,7 @@ struct DiskMetrics {
 }
 
 struct IOKitSample {
-    let temperature: Double?        // °C（CPU/SoC 热点，各 CPU 传感器最大值）
+    let temperature: Double?        // °C（CPU/SoC 最高温度，各 CPU 传感器最大值）
     let sensorTemperatures: [String: Double]  // SMC 传感器 key → °C
     let gpuUtilization: Double?     // %
     let diskReadPerSecond: Double

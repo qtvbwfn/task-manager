@@ -1,14 +1,15 @@
 import AppKit
 
-// MARK: - 通用图表详情（GPU/网络/温度）
+// MARK: - 通用图表详情（GPU）
 
 final class GenericDetailView: NSView, ThemeAware {
     private let titleLabel = NSTextField(labelWithString: "")
     private let valueLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
+    private let bar = SegmentedBarView()
     private let chart = ChartView()
     private let chartTitle = NSTextField(labelWithString: "")
-    private let metrics = MetricGridView()
+    private let metrics = MetricCardGridView(kind: .gpu, columns: 4)
     private var color: NSColor = .systemBlue
     private var hasSecondSeries = false
 
@@ -28,13 +29,18 @@ final class GenericDetailView: NSView, ThemeAware {
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(subtitleLabel)
 
+        // 与 CPU/内存详情一致的分段进度条（60 段 / 14pt）
+        bar.orientation = .horizontal
+        bar.segmentCount = 60
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(bar)
+
         chartTitle.font = .systemFont(ofSize: 13)
         chartTitle.translatesAutoresizingMaskIntoConstraints = false
         addSubview(chartTitle)
 
         chart.showsGrid = true
         chart.yMin = 0
-        chart.sampleCapacity = 0
         chart.translatesAutoresizingMaskIntoConstraints = false
         addSubview(chart)
 
@@ -48,11 +54,15 @@ final class GenericDetailView: NSView, ThemeAware {
             titleLabel.topAnchor.constraint(equalTo: topAnchor),
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
 
-            valueLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            valueLabel.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: 12),
-            valueLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            bar.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 10),
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            bar.heightAnchor.constraint(equalToConstant: 14),
 
-            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
+            valueLabel.leadingAnchor.constraint(equalTo: bar.trailingAnchor, constant: 12),
+            valueLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            valueLabel.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+
+            subtitleLabel.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 6),
             subtitleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
             subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
 
@@ -78,10 +88,11 @@ final class GenericDetailView: NSView, ThemeAware {
         title: String,
         value: String,
         subtitle: String,
+        ratio: Double,
         chartValues: [Double],
         chartTitle: String,
         color: NSColor,
-        metrics items: [(String, String)],
+        metrics items: [(symbol: String, title: String, value: String)],
         secondSeries: [Double]? = nil,
         secondColor: NSColor? = nil
     ) {
@@ -90,6 +101,8 @@ final class GenericDetailView: NSView, ThemeAware {
         valueLabel.stringValue = value
         valueLabel.textColor = color
         subtitleLabel.stringValue = subtitle
+        bar.color = color
+        bar.ratio = min(max(ratio, 0), 1)
         self.chartTitle.stringValue = chartTitle
         self.chartTitle.textColor = Theme.shared.textSecondary
 
@@ -117,6 +130,7 @@ final class GenericDetailView: NSView, ThemeAware {
         valueLabel.textColor = color
         subtitleLabel.textColor = Theme.shared.textSecondary
         chartTitle.textColor = Theme.shared.textSecondary
+        bar.color = color
         metrics.applyTheme()
         chart.needsDisplay = true
     }

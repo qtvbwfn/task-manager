@@ -1,16 +1,15 @@
 import AppKit
 
-/// 网络详情（对标 TMOG）：接口选择 + 吞吐量仪表 + 双序列图 + 指标网格（MAC/IP/连接速率/WiFi）
+/// 网络详情（对标 TMOG）：接口选择 + 双序列图 + 指标卡片网格（MAC/IP/连接速率/WiFi）
 final class NetworkDetailView: NSView, ThemeAware {
     private let titleLabel = NSTextField(labelWithString: "网络")
     private let valueLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
-    private let gauge = SegmentedBarView()
     private let picker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let chartTitle = NSTextField(labelWithString: "吞吐量")
     private let chart = ChartView()
     private let chartCaption = NSTextField(labelWithString: "滚动历史 · 蓝=下行 绿=上行")
-    private let metrics = MetricGridView()
+    private let metrics = MetricCardGridView(kind: .network, columns: 4)
 
     private var color: NSColor = .systemBlue
     private var upColor: NSColor = .systemGreen
@@ -31,10 +30,6 @@ final class NetworkDetailView: NSView, ThemeAware {
         valueLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(valueLabel)
 
-        gauge.segmentCount = 60
-        gauge.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(gauge)
-
         subtitleLabel.font = .systemFont(ofSize: 13)
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -52,7 +47,6 @@ final class NetworkDetailView: NSView, ThemeAware {
 
         chart.showsGrid = true
         chart.yMin = 0
-        chart.sampleCapacity = 0
         chart.translatesAutoresizingMaskIntoConstraints = false
         addSubview(chart)
 
@@ -69,16 +63,12 @@ final class NetworkDetailView: NSView, ThemeAware {
         NSLayoutConstraint.activate([
             titleLabel.topAnchor.constraint(equalTo: topAnchor),
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: valueLabel.leadingAnchor, constant: -12),
 
-            gauge.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 10),
-            gauge.leadingAnchor.constraint(equalTo: leadingAnchor),
-            gauge.heightAnchor.constraint(equalToConstant: 14),
-
-            valueLabel.leadingAnchor.constraint(equalTo: gauge.trailingAnchor, constant: 12),
+            valueLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             valueLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
-            valueLabel.centerYAnchor.constraint(equalTo: gauge.centerYAnchor),
 
-            subtitleLabel.topAnchor.constraint(equalTo: gauge.bottomAnchor, constant: 6),
+            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
             subtitleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
             subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
 
@@ -152,7 +142,6 @@ final class NetworkDetailView: NSView, ThemeAware {
         let theme = Theme.shared
         color = theme.color(.network)
         upColor = theme.color(.cpu)
-        gauge.color = color
         valueLabel.textColor = color
 
         if let name = selectedName, let iface = sample.perInterface.first(where: { $0.name == name }) {
@@ -176,16 +165,15 @@ final class NetworkDetailView: NSView, ThemeAware {
 
         let ipv4Count = sample.perInterface.filter { !$0.ipv4.isEmpty }.count
         metrics.configure(items: [
-            ("下行", Formats.rate(sample.bytesInPerSecond)),
-            ("上行", Formats.rate(sample.bytesOutPerSecond)),
-            ("累计接收", Formats.memory(sample.totalBytesIn)),
-            ("累计发送", Formats.memory(sample.totalBytesOut)),
-            ("接口名称", "所有接口"),
-            ("连接类型", "已合并"),
-            ("接口数", "\(sample.interfaces)"),
-            ("硬件地址", "不适用"),
-            ("IPv4 地址", ipv4Count > 0 ? "\(ipv4Count) 个" : "无"),
-        ], columns: 4)
+            (symbol: "arrow.down", title: "下行", value: Formats.rate(sample.bytesInPerSecond)),
+            (symbol: "arrow.up", title: "上行", value: Formats.rate(sample.bytesOutPerSecond)),
+            (symbol: "tray.and.arrow.down", title: "累计接收", value: Formats.memory(sample.totalBytesIn)),
+            (symbol: "tray.and.arrow.up", title: "累计发送", value: Formats.memory(sample.totalBytesOut)),
+            (symbol: "number", title: "接口名称", value: "所有接口"),
+            (symbol: "cable.connector", title: "连接类型", value: "已合并"),
+            (symbol: "rectangle.stack", title: "接口数", value: "\(sample.interfaces)"),
+            (symbol: "at", title: "IPv4 地址", value: ipv4Count > 0 ? "\(ipv4Count) 个" : "无"),
+        ])
     }
 
     /// 单接口视图
@@ -199,29 +187,29 @@ final class NetworkDetailView: NSView, ThemeAware {
         let up = history?.networkOutByInterface[iface.name] ?? []
         setChart(down: down, up: up, current: iface.inPerSecond + iface.outPerSecond)
 
-        var items: [(String, String)] = [
-            ("下行", Formats.rate(iface.inPerSecond)),
-            ("上行", Formats.rate(iface.outPerSecond)),
-            ("累计接收", Formats.memory(iface.bytesIn)),
-            ("累计发送", Formats.memory(iface.bytesOut)),
-            ("接口名称", iface.name),
-            ("连接类型", type),
-            ("状态", iface.isUp ? "已连接" : "未连接"),
-            ("硬件地址", iface.mac.isEmpty ? "不可用" : iface.mac),
-            ("IPv4 地址", iface.ipv4.isEmpty ? "无" : iface.ipv4.joined(separator: " · ")),
-            ("连接速率", iface.baudrateBps > 0 ? Formats.baudrate(iface.baudrateBps) : "不可用"),
+        var items: [(symbol: String, title: String, value: String)] = [
+            (symbol: "arrow.down", title: "下行", value: Formats.rate(iface.inPerSecond)),
+            (symbol: "arrow.up", title: "上行", value: Formats.rate(iface.outPerSecond)),
+            (symbol: "tray.and.arrow.down", title: "累计接收", value: Formats.memory(iface.bytesIn)),
+            (symbol: "tray.and.arrow.up", title: "累计发送", value: Formats.memory(iface.bytesOut)),
+            (symbol: "number", title: "接口名称", value: iface.name),
+            (symbol: "cable.connector", title: "连接类型", value: type),
+            (symbol: "checkmark.circle", title: "状态", value: iface.isUp ? "已连接" : "未连接"),
+            (symbol: "number", title: "硬件地址", value: iface.mac.isEmpty ? "不可用" : iface.mac),
+            (symbol: "at", title: "IPv4 地址", value: iface.ipv4.isEmpty ? "无" : iface.ipv4.joined(separator: " · ")),
+            (symbol: "gauge", title: "连接速率", value: iface.baudrateBps > 0 ? Formats.baudrate(iface.baudrateBps) : "不可用"),
         ]
         if let wifi = iface.wifi {
             items.append(contentsOf: [
-                ("WiFi 名称", wifi.ssid ?? "需定位权限"),
-                ("信道", wifi.channel),
-                ("WiFi 速率", wifi.transmitMbps > 0 ? String(format: "%.0f Mb/s", wifi.transmitMbps) : "不可用"),
-                ("信号强度", signalText(wifi.rssi)),
-                ("噪声", wifi.rssi != 0 ? "\(wifi.noise) dBm" : "不可用"),
-                ("安全性", wifi.security),
+                (symbol: "wifi", title: "WiFi 名称", value: wifi.ssid ?? "需定位权限"),
+                (symbol: "waveform.path", title: "信道", value: wifi.channel),
+                (symbol: "speedometer", title: "WiFi 速率", value: wifi.transmitMbps > 0 ? String(format: "%.0f Mb/s", wifi.transmitMbps) : "不可用"),
+                (symbol: "dot.radiowaves.left.and.right", title: "信号强度", value: signalText(wifi.rssi)),
+                (symbol: "waveform", title: "噪声", value: wifi.rssi != 0 ? "\(wifi.noise) dBm" : "不可用"),
+                (symbol: "lock", title: "安全性", value: wifi.security),
             ])
         }
-        metrics.configure(items: items, columns: 4)
+        metrics.configure(items: items)
     }
 
     private func setChart(down: [Double], up: [Double], current total: Double) {
@@ -230,7 +218,6 @@ final class NetworkDetailView: NSView, ThemeAware {
             .init(values: up, color: upColor),
         ]
         chart.yMax = Self.niceMax(values: down + up + [total])
-        gauge.ratio = chart.yMax > 0 ? min(total / chart.yMax, 1) : 0
     }
 
     private func typeName(_ iface: NetworkInterfaceSample) -> String {
@@ -266,7 +253,6 @@ final class NetworkDetailView: NSView, ThemeAware {
         subtitleLabel.textColor = theme.textSecondary
         chartTitle.textColor = theme.textSecondary
         chartCaption.textColor = theme.textSecondary
-        gauge.color = color
         metrics.applyTheme()
         chart.needsDisplay = true
     }

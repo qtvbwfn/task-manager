@@ -1,81 +1,26 @@
 import AppKit
 
-// MARK: - 能耗指标卡
-
-final class EnergyMetricCardView: NSView, ThemeAware {
-    private let iconView = NSImageView()
-    private let titleLabel = NSTextField(labelWithString: "")
-    private let valueLabel = NSTextField(labelWithString: "不可用")
-
-    init(symbol: String, title: String) {
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 8
-        layer?.borderWidth = 1
-        translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 56).isActive = true
-
-        iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-        iconView.imageScaling = .scaleProportionallyDown
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(iconView)
-
-        titleLabel.stringValue = title
-        titleLabel.font = .systemFont(ofSize: 11)
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(titleLabel)
-
-        valueLabel.font = .monospacedDigitSystemFont(ofSize: 16, weight: .semibold)
-        valueLabel.lineBreakMode = .byTruncatingTail
-        valueLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(valueLabel)
-
-        NSLayoutConstraint.activate([
-            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 18),
-            iconView.heightAnchor.constraint(equalToConstant: 18),
-
-            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10),
-            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 9),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
-
-            valueLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            valueLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
-            valueLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
-        ])
-        applyTheme()
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func update(_ value: String) {
-        valueLabel.stringValue = value
-    }
-
-    func applyTheme() {
-        let theme = Theme.shared
-        layer?.backgroundColor = theme.cardBackground.withAlphaComponent(0.55).cgColor
-        layer?.borderColor = theme.separator.withAlphaComponent(0.6).cgColor
-        titleLabel.textColor = theme.textSecondary
-        valueLabel.textColor = theme.textPrimary
-        iconView.contentTintColor = theme.color(.power)
-    }
-}
-
-// MARK: - 能耗详情（对标 TMOG：热状态副标题 + 功耗仪表/曲线 + 可用指标卡片网格）
+// MARK: - 能耗详情（对标 TMOG：温度状态副标题 + 功耗曲线 + 可用指标卡片网格）
 
 final class PowerDetailView: NSView, ThemeAware {
     private let titleLabel = NSTextField(labelWithString: "能耗")
     private let subtitleLabel = NSTextField(labelWithString: "")
-    private let gauge = SegmentedBarView()
     private let valueLabel = NSTextField(labelWithString: "")
     private let chartTitle = NSTextField(labelWithString: "功耗")
     private let chart = ChartView()
     private let rollingTitle = NSTextField(labelWithString: "滚动历史")
-    private let grid = NSStackView()
-    private var cards: [EnergyMetricCardView] = []
+    private let grid = MetricCardGridView(kind: .power, columns: 3)
+    private let definitions: [(symbol: String, title: String)] = [
+        ("bolt.circle.fill", "实时功耗"),
+        ("speedometer", "电源模式"),
+        ("powerplug", "电源"),
+        ("battery.75", "电量"),
+        ("bolt.fill", "充电状态"),
+        ("powerplug.fill", "适配器"),
+        ("heart.text.square", "电池健康"),
+        ("arrow.2.circlepath", "循环计数"),
+        ("thermometer", "温度状态"),
+    ]
     private let color: NSColor
 
     init(color: NSColor) {
@@ -91,12 +36,6 @@ final class PowerDetailView: NSView, ThemeAware {
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(subtitleLabel)
 
-        gauge.orientation = .horizontal
-        gauge.segmentCount = 60
-        gauge.color = color
-        gauge.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(gauge)
-
         valueLabel.font = .monospacedDigitSystemFont(ofSize: 28, weight: .semibold)
         valueLabel.alignment = .right
         valueLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -108,7 +47,6 @@ final class PowerDetailView: NSView, ThemeAware {
 
         chart.showsGrid = true
         chart.yMin = 0
-        chart.sampleCapacity = 0
         chart.translatesAutoresizingMaskIntoConstraints = false
         addSubview(chart)
 
@@ -116,47 +54,22 @@ final class PowerDetailView: NSView, ThemeAware {
         rollingTitle.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rollingTitle)
 
-        grid.orientation = .vertical
-        grid.spacing = 10
-        grid.alignment = .width
-        grid.distribution = .fillEqually
         grid.translatesAutoresizingMaskIntoConstraints = false
         addSubview(grid)
-
-        // 只保留本机可取数的指标；CPU/GPU/ANE/DRAM/SoC 封装功耗等无公开 API，不显示
-        let definitions: [(symbol: String, title: String)] = [
-            ("bolt.circle.fill", "实时功耗"),
-            ("speedometer", "电源模式"),
-            ("powerplug", "电源"),
-            ("battery.75", "电量"),
-            ("bolt.fill", "充电状态"),
-            ("powerplug.fill", "适配器"),
-            ("heart.text.square", "电池健康"),
-            ("arrow.2.circlepath", "循环计数"),
-            ("thermometer", "热状态"),
-        ]
-        for definition in definitions {
-            cards.append(EnergyMetricCardView(symbol: definition.symbol, title: definition.title))
-        }
-        buildGrid()
 
         NSLayoutConstraint.activate([
             titleLabel.topAnchor.constraint(equalTo: topAnchor),
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
 
+            valueLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            valueLabel.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: 12),
+            valueLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+
             subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
             subtitleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
             subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
 
-            gauge.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 12),
-            gauge.leadingAnchor.constraint(equalTo: leadingAnchor),
-            gauge.heightAnchor.constraint(equalToConstant: 12),
-
-            valueLabel.leadingAnchor.constraint(equalTo: gauge.trailingAnchor, constant: 12),
-            valueLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
-            valueLabel.centerYAnchor.constraint(equalTo: gauge.centerYAnchor),
-
-            chartTitle.topAnchor.constraint(equalTo: gauge.bottomAnchor, constant: 14),
+            chartTitle.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 14),
             chartTitle.leadingAnchor.constraint(equalTo: leadingAnchor),
 
             chart.topAnchor.constraint(equalTo: chartTitle.bottomAnchor, constant: 6),
@@ -177,28 +90,6 @@ final class PowerDetailView: NSView, ThemeAware {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private func buildGrid() {
-        grid.arrangedSubviews.forEach {
-            grid.removeArrangedSubview($0)
-            $0.removeFromSuperview()
-        }
-
-        let columns = 3
-        for start in stride(from: 0, to: cards.count, by: columns) {
-            let end = min(start + columns, cards.count)
-            var rowViews: [NSView] = cards[start..<end].map { $0 }
-            // 最后一行不足 3 个时用空白占位，保证各列等宽
-            while rowViews.count < columns { rowViews.append(NSView()) }
-
-            let row = NSStackView(views: rowViews)
-            row.orientation = .horizontal
-            row.spacing = 10
-            row.distribution = .fillEqually
-            row.alignment = .centerY
-            grid.addArrangedSubview(row)
-        }
-    }
-
     func update(history: HistorySnapshot, iokit: IOKitSample?) {
         let watts = iokit?.watts
         let value = watts.map { String(format: "%.1f W", $0) } ?? "不可用"
@@ -207,11 +98,6 @@ final class PowerDetailView: NSView, ThemeAware {
 
         let thermal = thermalText(Foundation.ProcessInfo.processInfo.thermalState)
         subtitleLabel.stringValue = "\(thermal) · \(iokit?.powerSource ?? "不可用")"
-
-        // 仪表以适配器额定功率为满格；离电时按 60 W 估算
-        let capacity = Double(iokit?.adapterWatts ?? 60)
-        gauge.color = color
-        gauge.ratio = min(max((watts ?? 0) / max(capacity, 1), 0), 1)
 
         chart.series = [.init(values: history.watts, color: color, fill: true)]
         let maxWatts = max(history.watts.max() ?? 0, watts ?? 0)
@@ -236,9 +122,9 @@ final class PowerDetailView: NSView, ThemeAware {
             cycleText,
             thermal,
         ]
-        for (index, card) in cards.enumerated() where index < values.count {
-            card.update(values[index])
-        }
+        grid.configure(items: definitions.enumerated().map { (index, definition) in
+            (symbol: definition.symbol, title: definition.title, value: values[index])
+        })
     }
 
     private static func niceMax(_ value: Double) -> Double {
@@ -262,9 +148,9 @@ final class PowerDetailView: NSView, ThemeAware {
     private func thermalText(_ state: Foundation.ProcessInfo.ThermalState) -> String {
         switch state {
         case .nominal: return "正常"
-        case .fair: return "温度偏高"
-        case .serious: return "温度较高"
-        case .critical: return "温度过高"
+        case .fair: return "偏高"
+        case .serious: return "较高"
+        case .critical: return "过高"
         @unknown default: return "未知"
         }
     }
@@ -276,8 +162,7 @@ final class PowerDetailView: NSView, ThemeAware {
         valueLabel.textColor = color
         chartTitle.textColor = theme.textSecondary
         rollingTitle.textColor = theme.textSecondary
-        gauge.color = color
-        cards.forEach { $0.applyTheme() }
+        grid.applyTheme()
         chart.needsDisplay = true
     }
 }
